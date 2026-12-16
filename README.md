@@ -1,70 +1,58 @@
 # Proxy Node Hub
 
-Proxy Node Hub 是一个自动更新的 Clash 订阅项目。GitHub Actions 每小时抓取 8 个公开节点源，解析并去重，先做 TCP 连通性粗筛，再用 mihomo 发起真实延迟测试，最多保留 100 个延迟不超过 1000 ms 的节点。生成的 `clash.yaml` 和 `stats.json` 上传到 Cloudflare R2 私有桶，Cloudflare Worker 通过订阅密钥安全提供访问。
+自动筛选免费公开节点、生成 Clash 订阅的小项目。抓取 8 个公开节点源，解析去重，TCP 粗筛，再用 mihomo 发起真实延迟精测，只保留测通的节点，上传到 Cloudflare R2 私有桶，由 Cloudflare Worker 通过带密钥的路径提供订阅。
+
+## 两种部署方式，先选一种
+
+| | 方式一：GitHub Actions | 方式二：家里机器（推荐国内用户） |
+| --- | --- | --- |
+| 测速位置 | GitHub 美国机房 | 你自己家里的网络 |
+| 国内可用性 | 差。美国测通的节点，国内大多被墙（实测 100 个只有 2 个能连） | 好。测通的就是你家能连的（实测每轮 8~15 个） |
+| 需要什么 | GitHub + Cloudflare 账号 | 一台能常开的旧手机/NAS/小主机 + Cloudflare 账号 |
+| 费用 | 免费 | 免费（电费忽略） |
+
+两种方式可以同时部署：家里机器为主力，GitHub 手动触发当备用。Worker 优先发 3 小时内新鲜的家里版（`clash-home.yaml`），家里机器没电/断网时自动退回 GitHub 版（`clash.yaml`），订阅链接不变。
 
 ## 工作原理
 
 ```text
-8 个公开节点源
-        │ 每小时由 GitHub Actions 触发
+8 个公开节点源（脚本直连抓取，不依赖任何聚合站）
         ▼
 解析协议（Clash / SS / VMess / VLESS / Trojan / Hysteria2 / TUIC）
         ▼
-字段校验 → 去重 → TCP 粗筛 → mihomo 延迟精测（≤ 1000 ms）
+字段校验 → 去重 → TCP 粗筛 → mihomo 真实延迟精测
         ▼
-最多 100 个节点 + stats.json
+测通的节点 + stats.json
         ▼
 Cloudflare R2 私有桶（proxy-nodes）
         ▼
-Cloudflare Worker /<订阅密钥>      → Clash 订阅
+Cloudflare Worker /<订阅密钥>        → Clash 订阅
                      /<订阅密钥>/status → JSON 运行统计
 ```
 
-## 功能
+实测数据（2026-12，国内家庭宽带）：去重约 2100 个节点 → 家里 TCP 探活只活约 320 个 → mihomo 精测通过 8~15 个，延迟 360~1400 ms。免费源质量就这样，够当备用线路，别指望它替代付费机场。
 
-- 每小时自动更新，也支持在 Actions 页面手动运行。
-- 支持 Clash YAML、Base64 订阅和常见 URI 节点格式。
-- 精测前校验各协议必填字段；mihomo 配置解析失败时按日志定位坏节点并自动剔除，最多重试 20 次。
-- TCP 或 mihomo 不可用时保留可用结果并在 `stats.json` 标记 `degraded: true`。
-- R2 桶保持私有，Worker 只接受包含订阅密钥的路径。
-- `/订阅密钥/status` 返回最新 `stats.json`，方便查看抓取数量、探活数量、延迟和降级原因。
+## 共用准备：Cloudflare R2 + Worker
 
-## 快速开始
+两种方式都要先做这一步。
 
-### 1. Fork 本仓库
+### 1. 创建 R2 桶
 
-点击 GitHub 页面右上角 **Fork**，将项目复制到自己的账号下。后续 Actions、R2 上传和 Worker 都在你的副本中运行。
+登录 Cloudflare 控制台 → **R2 Object Storage** → 创建名为 `proxy-nodes` 的桶。保持私有，不要打开公共开发域名。
 
-### 2. 创建 Cloudflare R2 桶
+### 2. 创建只写 R2 的 API Token
 
-1. 登录 Cloudflare 控制台，打开 **R2 Object Storage**。
-2. 创建名称为 `proxy-nodes` 的桶，区域按账号默认设置即可。
-3. 不要公开桶，也不要打开公共开发域名；订阅由 Worker 读取私有对象。
+Cloudflare 控制台 → My Profile → API Tokens → 创建令牌，权限只给 **Workers R2 Storage: Edit**（或 R2 桶写入）。完整值只显示一次，保存好。家里机器和 GitHub 各建一个，方便单独吊销。
 
-### 3. 创建只允许写入 R2 的 API Token
+### 3. 部署 Worker
 
-在 R2 的 API Tokens 页面创建令牌，权限选择只给目标 `proxy-nodes` 桶写入对象的权限（不需要账号管理、Worker 或读取权限）。保存生成的 Token；完整值只会显示一次。
+把本仓库的 `worker.js` 部署为 Cloudflare Worker（Wrangler 或控制台粘贴均可）：
 
-### 4. 配置 GitHub Secrets
+1. R2 bucket binding：变量名 `BUCKET`，目标桶 `proxy-nodes`。
+2. Worker secret：变量名 `SUB_TOKEN`，值是一段足够长的随机字符串，就是你的订阅密码。
+3. 绑定自定义域名，例如 `sub.example.com`。
 
-打开你 Fork 后仓库的 **Settings → Secrets and variables → Actions**，新增以下两个 Repository secrets：
-
-| Secret | 值 |
-| --- | --- |
-| `CF_API_TOKEN` | 第 3 步创建的 R2 写入令牌 |
-| `CF_ACCOUNT_ID` | Cloudflare 账号 ID |
-
-工作流会使用这两个 Secret 将 `clash.yaml` 和 `stats.json` 写入 `proxy-nodes` 桶。
-
-### 5. 部署 Worker
-
-将本仓库的 `worker.js` 部署为 Cloudflare Worker，可以使用 Wrangler，也可以在控制台的 Worker 编辑器中直接粘贴代码。
-
-1. 创建 R2 bucket binding，变量名必须是 `BUCKET`，目标桶选择 `proxy-nodes`。
-2. 创建 Worker secret，变量名必须是 `SUB_TOKEN`，值设置为一段足够长、随机且只由你保存的密钥。
-3. 绑定一个自定义域名（例如 `sub.example.com`）。Worker 路由和域名配置由 Cloudflare 控制台管理。
-
-Wrangler 配置示例（把账号和密钥放在本地环境或 Secret 中）：
+Wrangler 配置示例：
 
 ```toml
 name = "proxy-node-hub"
@@ -76,57 +64,126 @@ binding = "BUCKET"
 bucket_name = "proxy-nodes"
 ```
 
-部署后确认 Worker 能访问 R2；`SUB_TOKEN` 不要写进这个文件或提交到 Git。
+订阅链接：`https://你的域名/你的密钥`；统计：`https://你的域名/你的密钥/status`。根路径返回 404，别人知道域名也拉不到订阅。
 
-### 6. 手动运行一次 Actions
+## 方式一：GitHub Actions 部署
 
-进入仓库的 **Actions → Update Clash subscription → Run workflow**，手动运行一次。任务完成后应在 R2 中看到 `clash.yaml` 和 `stats.json`。如果没有节点，脚本会保留上一份订阅；首次运行会生成只含 `DIRECT` 的配置。
+1. Fork 本仓库。
+2. 仓库 **Settings → Secrets and variables → Actions** 添加两个 Secret：`CF_API_TOKEN`（第 2 步的令牌）、`CF_ACCOUNT_ID`（Cloudflare 账号 ID）。
+3. **Actions → Update Clash subscription → Run workflow** 手动跑一次，确认 R2 里出现 `clash.yaml` 和 `stats.json`。
+4. 想每小时自动跑：在 `.github/workflows/update.yml` 的 `on:` 下加回
 
-### 7. 填入 Clash 订阅链接
+   ```yaml
+     schedule:
+       - cron: '17 * * * *'
+   ```
 
-将下面的地址替换成你的域名和密钥，添加到 Clash 的订阅设置：
+   注意：频率别太高（15 分钟一轮容易被判滥用）；私有仓库 Actions 免费额度 2000 分钟/月，每小时精测不够用，公开仓库不限量。仓库里只有代码和公开源地址，订阅结果在 R2 私有桶，不进仓库。
 
-```text
-https://你的域名/你的密钥
+## 方式二：家里机器部署（国内推荐）
+
+任何能跑 Python 的常开设备都行：旧安卓手机刷 Debian、NAS、树莓派、软路由。**不需要公网 IP**，全程出站连接（抓源、探活、上传 R2）。配置实测：4 核 ARM、2GB 内存足够，一轮约 5 分钟。
+
+### 1. 装依赖
+
+```bash
+python3 --version        # 需要 3.9+
+python3 -m pip install --user pyyaml   # 没有 pip3 就用 python3 -m pip
+which curl flock
 ```
 
-查看运行统计：
+### 2. 放脚本和令牌
 
-```text
-https://你的域名/你的密钥/status
+把 `filter_nodes.py` 和 `run-home.sh` 放到同一目录（例如 `~/proxy-home/`），然后：
+
+```bash
+echo '你的R2只写令牌' > ~/.proxy-home-token
+chmod 600 ~/.proxy-home-token
+# 编辑 run-home.sh，把 CF_ACCOUNT_ID 换成你的 Cloudflare 账号 ID
+# 或运行时传环境变量 CF_ACCOUNT_ID=xxxx ./run-home.sh
 ```
+
+### 3. 先手动跑一轮验证
+
+```bash
+cd ~/proxy-home
+MAX_DELAY_MS=2000 python3 filter_nodes.py
+cat stats.json   # 看 tcp_alive / precision_passed / degraded
+```
+
+国内延迟普遍偏高，家里版建议 `MAX_DELAY_MS=2000`（默认 1000 会把能连的 1100~1300ms 节点筛掉）。`degraded: false` 且 `precision_passed` 大于 0 就是真精测成功。
+
+### 4. 设每小时定时
+
+有 systemd 的系统（Debian/Ubuntu 等），用 user timer，不需要 root：
+
+```bash
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/proxy-home.service <<'EOF'
+[Unit]
+Description=proxy-node-hub home runner
+[Service]
+Type=oneshot
+ExecStart=/home/你的用户名/proxy-home/run-home.sh
+EOF
+cat > ~/.config/systemd/user/proxy-home.timer <<'EOF'
+[Unit]
+Description=hourly proxy-node-hub home runner
+[Timer]
+OnCalendar=*:23
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now proxy-home.timer
+loginctl enable-linger $USER   # 没登录也跑
+```
+
+没有 systemd 就用 crontab：`23 * * * * ~/proxy-home/run-home.sh`。
+
+`run-home.sh` 的保护逻辑：精测降级或可用节点少于 3 个时不上传，保留上一轮订阅；文件锁防止两轮重叠。
+
+### 5. 可选：远程维护
+
+机器在家里没公网 IP，想远程 SSH 维护可以用 Cloudflare Tunnel 把 22 端口映射成一个子域名（`cloudflared access ssh` 连接）。注意：知道该子域名的人就能尝试 SSH 登录，务必用强密码或只留公钥登录。
 
 ## 配置项
 
-- 延迟上限：编辑 `filter_nodes.py` 中 `precise_probe` 的 `delay <= 1000` 条件。
-- 保留数量：编辑 `filter_nodes.py` 中精测和降级分支的 `[:100]`。
-- 更新频率：编辑 `.github/workflows/update.yml` 的 `schedule.cron`。默认是每小时第 17 分钟运行一次；Actions 频率不要设置过高。
-- 节点源：编辑 `filter_nodes.py` 顶部的 `SOURCES` 列表，按 `(名称, URL, 格式)` 添加或替换来源。格式可用 `clash`、`base64` 或 `uri`。
+- 延迟上限：环境变量 `MAX_DELAY_MS`（默认 1000，家里版建议 2000）。
+- 保留数量：`filter_nodes.py` 中精测和降级分支的 `[:100]`。
+- 节点源：`filter_nodes.py` 顶部 `SOURCES` 列表，格式 `(名称, URL, 格式)`，格式可用 `clash` / `base64` / `uri`。源站跑路了换一行就行。
+- 抓源镜像：`raw.githubusercontent.com` 拉不到时脚本自动走 `MIRRORS` 里的 GitHub 镜像兜底，可自行增删。
+- 亚洲优先：脚本按 IP 归属地把亚洲节点排前面，SS 协议最多保留 25 个（免费源里 SS 多为欧美节点，国内基本连不上）。
 
 ## 安全说明
 
-- `SUB_TOKEN` 等同于订阅密码。不要发布、截图或提交到仓库；泄露后请立即更换 Worker secret。
-- R2 桶应保持私有，GitHub Actions 的 `CF_API_TOKEN` 只授予目标 R2 桶写权限。
-- 免费公开节点来源不受本项目控制，可能记录流量、注入内容、失效或被滥用。不要通过免费节点传输密码、支付信息或其他敏感数据。
+- `SUB_TOKEN` 等同订阅密码，不要发布、截图或提交到仓库；泄露后立即更换 Worker secret。
+- R2 桶保持私有；令牌只给 R2 写权限，家里和 GitHub 分开建。
+- 免费公开节点不受本项目控制，可能记录流量、失效或被滥用。不要用免费节点传密码、支付等敏感信息。
 
 ## 常见问题
 
-### `stats.json` 里的 `degraded` 是 `true`，怎么办？
+### `stats.json` 里 `degraded` 是 `true`？
 
-这表示 mihomo 下载或启动失败，脚本暂时按 TCP 探活耗时排序生成结果。打开 `/你的密钥/status` 查看 `degraded_reason`，并检查 Actions 日志。下一轮运行会重新尝试 mihomo。
+mihomo 下载或启动失败，本轮按 TCP 耗时排序降级。看 `degraded_reason` 定位：常见是下载到了错误架构的包（脚本已按 amd64/arm64 自动选 `.gz` 版）、网络拉不到 GitHub（已加镜像兜底）。
 
-### mihomo 报 `Parse config error` 怎么办？
+### mihomo 报 `Parse config error`？
 
-脚本会先丢弃缺少协议必填字段的节点；如果仍有配置错误，会从日志识别 `proxy N`，移除对应节点后重试，最多 20 次。若最终无法启动，会按降级逻辑继续并在统计中记录原因。
+脚本先丢弃缺必填字段的节点（vmess 缺 `cipher` 会自动补 `auto`）；仍报错会按日志定位坏节点剔除重试，最多 20 次。
 
-### 为什么 Actions 不能设置得太频繁？
+### 家里版可用节点只有十来个，正常吗？
 
-公开源、GitHub Actions、Cloudflare API 和 mihomo 下载都可能有速率限制。频率过高还可能被上游判定为滥用。建议保持默认每小时一次。
+正常。免费源在国内存活率就这么低。订阅里有 AUTO 自动测速组，Clash 会自己挑能用的。想要更多只能加节点源，或接受它就是个备用线路。
 
 ### 订阅返回 404 或 503？
 
-404 通常是域名、路径或 `SUB_TOKEN` 不一致；503 表示 R2 尚未上传对应对象。先手动运行一次 Actions，再检查 Worker 的 `BUCKET` 绑定和 R2 桶名称。
+404 是域名/路径/密钥不对；503 是 R2 还没上传过。先手动跑一轮，再查 Worker 的 `BUCKET` 绑定。
 
 ## 免责声明
 
 本项目仅用于学习和网络连通性测试，节点来自公开互联网，作者不保证其合法性、可用性、安全性、速度或稳定性。使用者须自行遵守所在地法律、网络服务商规定和节点提供方条款，并对使用本项目产生的一切后果负责。
+
+## License
+
+MIT

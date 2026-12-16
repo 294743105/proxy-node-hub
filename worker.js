@@ -29,7 +29,10 @@ export default {
       });
     }
 
-    const object = await env.BUCKET.get("clash.yaml");
+    let object = await env.BUCKET.get("clash-home.yaml");
+    if (!object || Date.now() - new Date(object.uploaded).getTime() > 3 * 3600 * 1000) {
+      object = await env.BUCKET.get("clash.yaml");
+    }
     if (!object) return new Response("subscription not ready yet", { status: 503 });
     return new Response(object.body, {
       headers: {

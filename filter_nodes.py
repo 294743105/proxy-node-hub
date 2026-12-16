@@ -10,6 +10,7 @@ import gzip
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
@@ -43,10 +44,22 @@ SOURCES = [
 ]
 
 
+MIRRORS = ["https://gh-proxy.com/", "https://ghfast.top/", "https://mirror.ghproxy.com/"]
+
+
 def http_get(url: str, timeout: int = FETCH_TIMEOUT) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        return response.read()
+    urls = [url]
+    if "raw.githubusercontent.com" in url or "github.com" in url:
+        urls += [mirror + url for mirror in MIRRORS]
+    last = None
+    for candidate in urls:
+        try:
+            req = urllib.request.Request(candidate, headers={"User-Agent": UA, "Accept": "*/*"})
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                return response.read()
+        except Exception as exc:
+            last = exc
+    raise last
 
 
 def b64decode_loose(value: str | bytes) -> bytes:
@@ -339,7 +352,8 @@ def download_mihomo(directory: Path) -> Path:
     api = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
     data = json.loads(http_get(api, timeout=30).decode("utf-8"))
     assets = data.get("assets", [])
-    asset = next((a for a in assets if "linux-amd64" in a.get("name", "") and not a.get("name", "").endswith((".sha256", ".md5"))), None)
+    arch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), "amd64")
+    asset = next((a for a in assets if f"linux-{arch}" in a.get("name", "") and a.get("name", "").endswith(".gz")), None)
     if not asset:
         raise RuntimeError("mihomo linux-amd64 asset not found")
     raw = http_get(asset["browser_download_url"], timeout=90)
@@ -436,7 +450,7 @@ async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Pa
             async def one(node: dict[str, Any]):
                 async with semaphore:
                     encoded = urllib.parse.quote(node["name"], safe="")
-                    url = f"http://127.0.0.1:9090/proxies/{encoded}/delay?timeout=3000&url=https://www.gstatic.com/generate_204"
+                    url = f"http://127.0.0.1:9090/proxies/{encoded}/delay?timeout=5000&url=http://cp.cloudflare.com/generate_204"
                     try:
                         req = urllib.request.Request(url, headers={"User-Agent": UA})
 
@@ -446,7 +460,7 @@ async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Pa
 
                         data = await asyncio.to_thread(request)
                         delay = int(data.get("delay", 0))
-                        return (node, delay) if 0 < delay <= 1000 else None
+                        return (node, delay) if 0 < delay <= int(os.environ.get("MAX_DELAY_MS", "1000")) else None
                     except Exception:
                         return None
 
