@@ -1,6 +1,6 @@
 # Proxy Node Hub
 
-自动筛选免费公开节点、生成 Clash 订阅的小项目。抓取 8 个公开节点源，解析去重，TCP 粗筛，再用 mihomo 发起真实延迟精测，只保留测通的节点，上传到 Cloudflare R2 私有桶，由 Cloudflare Worker 通过带密钥的路径提供订阅。
+自动筛选免费公开节点、生成 Clash 订阅的小项目。抓取 8 个公开节点源，解析去重，TCP 粗筛，再用 mihomo 发起真实延迟精测，只保留测通的节点，上传到 Cloudflare R2 私有桶，由 Cloudflare Worker 通过带密钥的路径提供订阅。订阅提供两种格式：Clash YAML，以及 Shadowrocket / v2rayN 等客户端用的 Base64 版（链接后加 `/base64`）。
 
 ## 两种部署方式，先选一种
 
