@@ -362,7 +362,9 @@ def build_config(nodes: list[dict[str, Any]]) -> dict[str, Any]:
 
 async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Path) -> list[tuple[dict[str, Any], int]]:
     config_path = directory / "config.yaml"
-    config_path.write_text(yaml.safe_dump(build_config(nodes), allow_unicode=True, sort_keys=False), encoding="utf-8")
+    cfg = build_config(nodes)
+    cfg["external-controller"] = "127.0.0.1:9090"
+    config_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     process = subprocess.Popen([str(binary), "-d", str(directory), "-f", str(config_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         ready = False
