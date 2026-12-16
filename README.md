@@ -154,7 +154,7 @@ loginctl enable-linger $USER   # 没登录也跑
 - 保留数量：`filter_nodes.py` 中精测和降级分支的 `[:100]`。
 - 节点源：`filter_nodes.py` 顶部 `SOURCES` 列表，格式 `(名称, URL, 格式)`，格式可用 `clash` / `base64` / `uri`。源站跑路了换一行就行。
 - 抓源镜像：`raw.githubusercontent.com` 拉不到时脚本自动走 `MIRRORS` 里的 GitHub 镜像兜底，可自行增删。
-- 亚洲优先：脚本按 IP 归属地把亚洲节点排前面，SS 协议最多保留 25 个（免费源里 SS 多为欧美节点，国内基本连不上）。
+- 亚洲优先、排除 CN：脚本按 IP 归属地把亚洲节点排前面，CN 节点直接排除（国内节点当代理没意义），SS 协议最多保留 25 个（免费源里 SS 多为欧美节点，国内基本连不上）。
 
 ## 安全说明
 

@@ -526,6 +526,8 @@ def select_nodes(pool: list[tuple[dict[str, Any], int]]) -> list[tuple[dict[str,
     selected: list[tuple[dict[str, Any], int]] = []
     ss_count = 0
     for node, delay in ranked:
+        if node.get("_country") == "CN":
+            continue
         if str(node.get("type", "")).lower() == "ss":
             if ss_count >= 25:
                 continue
