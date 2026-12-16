@@ -362,7 +362,11 @@ def download_mihomo(directory: Path) -> Path:
 
 
 def clean_for_yaml(node: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in node.items() if not key.startswith("_")}
+    cleaned = {key: value for key, value in node.items() if not key.startswith("_") and value not in (None, "")}
+    if str(cleaned.get("type", "")).lower() == "vmess":
+        cleaned.setdefault("cipher", "auto")
+        cleaned.setdefault("alterId", 0)
+    return cleaned
 
 
 def build_config(nodes: list[dict[str, Any]]) -> dict[str, Any]:
