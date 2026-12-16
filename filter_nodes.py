@@ -296,6 +296,27 @@ def dedupe(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def valid_node(node: dict[str, Any]) -> bool:
+    """Return whether a node contains the fields required by mihomo."""
+    name = node.get("name")
+    server = node.get("server")
+    if not isinstance(name, str) or not name.strip():
+        return False
+    if not isinstance(server, str) or not server.strip() or re.search(r"[\s\x00-\x1f\x7f]", server):
+        return False
+    if to_int(node.get("port")) is None:
+        return False
+
+    protocol = str(node.get("type", "")).lower()
+    if protocol == "ss":
+        return bool(str(node.get("cipher", "")).strip() and str(node.get("password", "")).strip())
+    if protocol in {"vmess", "vless"}:
+        return bool(str(node.get("uuid", "")).strip())
+    if protocol in {"trojan", "hysteria2", "tuic"}:
+        return bool(str(node.get("password", "")).strip())
+    return True
+
+
 async def tcp_probe(nodes: list[dict[str, Any]], concurrency: int = 300) -> list[tuple[dict[str, Any], float]]:
     semaphore = asyncio.Semaphore(concurrency)
 
@@ -361,54 +382,80 @@ def build_config(nodes: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Path) -> list[tuple[dict[str, Any], int]]:
+    candidates = list(nodes)
+    retries = 0
     config_path = directory / "config.yaml"
-    cfg = build_config(nodes)
-    cfg["external-controller"] = "127.0.0.1:9090"
-    config_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
     log_path = directory / "mihomo.log"
-    log_file = open(log_path, "wb")
-    process = subprocess.Popen([str(binary), "-d", str(directory), "-f", str(config_path)], stdout=log_file, stderr=log_file)
-    try:
-        ready = False
-        for _ in range(30):
-            if process.poll() is not None:
-                break
-            try:
-                req = urllib.request.Request("http://127.0.0.1:9090/version", headers={"User-Agent": UA})
-                with urllib.request.urlopen(req, timeout=1):
-                    ready = True
-                    break
-            except Exception:
-                await asyncio.sleep(0.5)
-        if not ready:
-            tail = log_path.read_text(errors="ignore")[-800:] if log_path.exists() else ""
-            raise RuntimeError(f"mihomo controller did not become ready: {tail}")
 
-        semaphore = asyncio.Semaphore(50)
-
-        async def one(node: dict[str, Any]):
-            async with semaphore:
-                encoded = urllib.parse.quote(node["name"], safe="")
-                url = f"http://127.0.0.1:9090/proxies/{encoded}/delay?timeout=3000&url=https://www.gstatic.com/generate_204"
-                try:
-                    req = urllib.request.Request(url, headers={"User-Agent": UA})
-                    def request():
-                        with urllib.request.urlopen(req, timeout=5) as response:
-                            return json.loads(response.read().decode("utf-8"))
-                    data = await asyncio.to_thread(request)
-                    delay = int(data.get("delay", 0))
-                    return (node, delay) if 0 < delay <= 1000 else None
-                except Exception:
-                    return None
-
-        values = await asyncio.gather(*(one(node) for node in nodes))
-        return [value for value in values if value]
-    finally:
-        process.terminate()
+    while candidates:
+        cfg = build_config(candidates)
+        cfg["external-controller"] = "127.0.0.1:9090"
+        config_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        log_file = open(log_path, "wb")
+        process = subprocess.Popen([str(binary), "-d", str(directory), "-f", str(config_path)], stdout=log_file, stderr=log_file)
+        retry_startup = False
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
+            ready = False
+            for _ in range(30):
+                if process.poll() is not None:
+                    break
+                try:
+                    req = urllib.request.Request("http://127.0.0.1:9090/version", headers={"User-Agent": UA})
+                    with urllib.request.urlopen(req, timeout=1):
+                        ready = True
+                        break
+                except Exception:
+                    await asyncio.sleep(0.5)
+            if not ready:
+                tail = log_path.read_text(errors="ignore")[-1200:] if log_path.exists() else ""
+                match = re.search(r"\bproxy\s+(\d+)\s*:", tail, flags=re.IGNORECASE)
+                if match and retries < 20:
+                    bad_index = int(match.group(1))
+                    # mihomo reports the proxy list index; tolerate a one-based
+                    # diagnostic from older builds when it points past the list.
+                    if bad_index >= len(candidates) and 1 <= bad_index <= len(candidates):
+                        bad_index -= 1
+                    if 0 <= bad_index < len(candidates):
+                        candidates.pop(bad_index)
+                        retries += 1
+                        retry_startup = True
+                    else:
+                        raise RuntimeError(f"mihomo controller did not become ready: {tail}")
+                else:
+                    raise RuntimeError(f"mihomo controller did not become ready: {tail}")
+
+            if retry_startup:
+                continue
+
+            semaphore = asyncio.Semaphore(50)
+
+            async def one(node: dict[str, Any]):
+                async with semaphore:
+                    encoded = urllib.parse.quote(node["name"], safe="")
+                    url = f"http://127.0.0.1:9090/proxies/{encoded}/delay?timeout=3000&url=https://www.gstatic.com/generate_204"
+                    try:
+                        req = urllib.request.Request(url, headers={"User-Agent": UA})
+
+                        def request():
+                            with urllib.request.urlopen(req, timeout=5) as response:
+                                return json.loads(response.read().decode("utf-8"))
+
+                        data = await asyncio.to_thread(request)
+                        delay = int(data.get("delay", 0))
+                        return (node, delay) if 0 < delay <= 1000 else None
+                    except Exception:
+                        return None
+
+            values = await asyncio.gather(*(one(node) for node in candidates))
+            return [value for value in values if value]
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            log_file.close()
+    return []
 
 
 def minimal_config() -> dict[str, Any]:
@@ -441,7 +488,7 @@ def main() -> int:
         except Exception as exc:
             source_stats[name] = {"url": url, "fetched": 0, "parsed": 0, "error": str(exc)[:200]}
 
-    unique = dedupe(all_nodes)
+    unique = [node for node in dedupe(all_nodes) if valid_node(node)]
     unique_names(unique)
     tcp_alive = asyncio.run(tcp_probe(unique)) if unique else []
     tcp_results = tcp_alive[:600]
