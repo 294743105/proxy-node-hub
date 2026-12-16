@@ -365,7 +365,9 @@ async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Pa
     cfg = build_config(nodes)
     cfg["external-controller"] = "127.0.0.1:9090"
     config_path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    process = subprocess.Popen([str(binary), "-d", str(directory), "-f", str(config_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    log_path = directory / "mihomo.log"
+    log_file = open(log_path, "wb")
+    process = subprocess.Popen([str(binary), "-d", str(directory), "-f", str(config_path)], stdout=log_file, stderr=log_file)
     try:
         ready = False
         for _ in range(30):
@@ -379,7 +381,8 @@ async def precise_probe(nodes: list[dict[str, Any]], binary: Path, directory: Pa
             except Exception:
                 await asyncio.sleep(0.5)
         if not ready:
-            raise RuntimeError("mihomo controller did not become ready")
+            tail = log_path.read_text(errors="ignore")[-800:] if log_path.exists() else ""
+            raise RuntimeError(f"mihomo controller did not become ready: {tail}")
 
         semaphore = asyncio.Semaphore(50)
 
