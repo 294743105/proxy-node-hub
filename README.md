@@ -66,6 +66,24 @@ bucket_name = "proxy-nodes"
 
 订阅链接：`https://你的域名/你的密钥`（Clash YAML）；Shadowrocket / v2rayN 等用 Base64 版：`https://你的域名/你的密钥/base64`；统计：`https://你的域名/你的密钥/status`。根路径返回 404，别人知道域名也拉不到订阅。
 
+### 存储选 KV 还是 R2？推荐 KV
+
+Cloudflare R2 开通需要绑支付卡，很多人没有。**推荐用 Workers KV**：免费版不用绑卡，1GB 存储、每天 1000 次写入，每小时上传几个小文件绰绰有余。两种存储订阅效果完全一样，选一个即可：
+
+| | KV（推荐） | R2 |
+| --- | --- | --- |
+| 绑卡 | 不用 | 要 |
+| Worker 文件 | `worker-kv.js`，binding 名 `SUB_KV` | `worker.js`，binding 名 `BUCKET` |
+| 上传方式 | `STORAGE=kv KV_NAMESPACE_ID=xxx ./run-home.sh` | 默认 `./run-home.sh` |
+| GitHub Actions | Secrets 另加 `KV_NAMESPACE_ID`，工作流里设 `STORAGE=kv` | 默认 |
+
+KV 部署步骤：
+
+1. Cloudflare 控制台 → Workers & Pages → KV → 创建命名空间（名字随意，如 `proxy-nodes`），记下 Namespace ID。
+2. 部署 `worker-kv.js` 为 Worker，KV binding 变量名 `SUB_KV` 指向该命名空间，secret `SUB_TOKEN` 同前。
+3. API Token 权限改给 **Workers KV Storage: Edit**。
+4. 家里机器运行时加环境变量：`STORAGE=kv KV_NAMESPACE_ID=你的命名空间ID ./run-home.sh`（定时任务里同样带上）。
+
 ## 方式一：GitHub Actions 部署
 
 1. Fork 本仓库。

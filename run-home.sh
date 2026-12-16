@@ -18,9 +18,21 @@ TOKEN=$(cat ~/.proxy-home-token)
 ACCT=${CF_ACCOUNT_ID:-REPLACE_WITH_YOUR_ACCOUNT_ID}
 for pair in "clash.yaml clash-home.yaml" "stats.json stats-home.json" "sub.txt sub-home.txt"; do
   set -- $pair
-  curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
-    --data-binary @"$1" \
-    "https://api.cloudflare.com/client/v4/accounts/$ACCT/r2/buckets/proxy-nodes/objects/$2" >> run.log
-  echo >> run.log
+  if [ "${STORAGE:-r2}" = "kv" ]; then
+    # KV storage (no payment card needed): STORAGE=kv KV_NAMESPACE_ID=xxx
+    curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
+      --data-binary @"$1" \
+      "https://api.cloudflare.com/client/v4/accounts/$ACCT/storage/kv/namespaces/$KV_NAMESPACE_ID/values/$2" >> run.log
+    echo >> run.log
+    curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
+      --data-binary "$(date +%s%3N)" \
+      "https://api.cloudflare.com/client/v4/accounts/$ACCT/storage/kv/namespaces/$KV_NAMESPACE_ID/values/$2-ts" >> run.log
+    echo >> run.log
+  else
+    curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
+      --data-binary @"$1" \
+      "https://api.cloudflare.com/client/v4/accounts/$ACCT/r2/buckets/proxy-nodes/objects/$2" >> run.log
+    echo >> run.log
+  fi
 done
 echo "$(date) uploaded" >> run.log
