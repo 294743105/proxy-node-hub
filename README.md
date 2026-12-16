@@ -64,7 +64,7 @@ binding = "BUCKET"
 bucket_name = "proxy-nodes"
 ```
 
-订阅链接：`https://你的域名/你的密钥`；统计：`https://你的域名/你的密钥/status`。根路径返回 404，别人知道域名也拉不到订阅。
+订阅链接：`https://你的域名/你的密钥`（Clash YAML）；Shadowrocket / v2rayN 等用 Base64 版：`https://你的域名/你的密钥/base64`；统计：`https://你的域名/你的密钥/status`。根路径返回 404，别人知道域名也拉不到订阅。
 
 ## 方式一：GitHub Actions 部署
 

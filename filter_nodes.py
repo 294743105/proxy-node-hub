@@ -538,6 +538,48 @@ def select_nodes(pool: list[tuple[dict[str, Any], int]]) -> list[tuple[dict[str,
     return selected
 
 
+def node_uri(node: dict[str, Any]) -> str | None:
+    """Convert a node back to a share URI (for Shadowrocket / v2rayN base64 subs)."""
+    kind = str(node.get("type", "")).lower()
+    server, port = node.get("server"), node.get("port")
+    name = urllib.parse.quote(str(node.get("name", "node")))
+    if not server or not port:
+        return None
+    if kind == "ss":
+        userinfo = base64.urlsafe_b64encode(f"{node.get('cipher')}:{node.get('password')}".encode()).decode().rstrip("=")
+        return f"ss://{userinfo}@{server}:{port}#{name}"
+    if kind == "vmess":
+        payload = {"v": "2", "ps": node.get("name", "node"), "add": server, "port": str(port),
+                   "id": node.get("uuid"), "aid": str(node.get("alterId", 0)), "scy": node.get("cipher", "auto"),
+                   "net": node.get("network", "tcp"), "type": "none",
+                   "host": (node.get("ws-opts") or {}).get("headers", {}).get("Host", "") if isinstance(node.get("ws-opts"), dict) else "",
+                   "path": (node.get("ws-opts") or {}).get("path", "") if isinstance(node.get("ws-opts"), dict) else "",
+                   "tls": "tls" if node.get("tls") else "", "sni": node.get("servername", "")}
+        return "vmess://" + base64.b64encode(json.dumps(payload).encode()).decode()
+    if kind in ("vless", "trojan", "hysteria2", "hy2"):
+        secret = node.get("uuid") if kind == "vless" else node.get("password")
+        params = {}
+        if node.get("tls"):
+            params["security"] = "tls"
+        if node.get("servername"):
+            params["sni"] = node["servername"]
+        if node.get("network") == "ws":
+            params["type"] = "ws"
+            ws = node.get("ws-opts") or {}
+            if isinstance(ws, dict):
+                if ws.get("path"):
+                    params["path"] = ws["path"]
+                host = (ws.get("headers") or {}).get("Host")
+                if host:
+                    params["host"] = host
+        if node.get("skip-cert-verify"):
+            params["allowInsecure"] = "1"
+        scheme = "hysteria2" if kind in ("hysteria2", "hy2") else kind
+        query = ("?" + urllib.parse.urlencode(params)) if params else ""
+        return f"{scheme}://{secret}@{server}:{port}{query}#{name}"
+    return None
+
+
 def main() -> int:
     source_stats: dict[str, Any] = {}
     all_nodes: list[dict[str, Any]] = []
@@ -605,6 +647,9 @@ def main() -> int:
         clash_path.write_text(yaml.safe_dump(build_config(final_nodes), allow_unicode=True, sort_keys=False), encoding="utf-8")
     elif not clash_path.exists():
         clash_path.write_text(yaml.safe_dump(minimal_config(), allow_unicode=True, sort_keys=False), encoding="utf-8")
+    if final_nodes:
+        uris = [uri for uri in (node_uri(node) for node in final_nodes) if uri]
+        (ROOT / "sub.txt").write_text(base64.b64encode("\n".join(uris).encode()).decode() + "\n", encoding="utf-8")
     (ROOT / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(stats, ensure_ascii=False, indent=2))
     return 0

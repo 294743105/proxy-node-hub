@@ -16,7 +16,7 @@ PY
 [ $? -ne 0 ] && { echo "$(date) skip upload" >> run.log; exit 0; }
 TOKEN=$(cat ~/.proxy-home-token)
 ACCT=${CF_ACCOUNT_ID:-REPLACE_WITH_YOUR_ACCOUNT_ID}
-for pair in "clash.yaml clash-home.yaml" "stats.json stats-home.json"; do
+for pair in "clash.yaml clash-home.yaml" "stats.json stats-home.json" "sub.txt sub-home.txt"; do
   set -- $pair
   curl -s -X PUT -H "Authorization: Bearer $TOKEN" \
     --data-binary @"$1" \

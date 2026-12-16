@@ -8,9 +8,10 @@ export default {
     const path = url.pathname.replace(/^\/+|\/+$/g, "");
     const isSubscription = env.SUB_TOKEN && path === env.SUB_TOKEN;
     const isStatus = env.SUB_TOKEN && path === `${env.SUB_TOKEN}/status`;
+    const isBase64 = env.SUB_TOKEN && path === `${env.SUB_TOKEN}/base64`;
 
     // The root path and every path with a wrong or missing secret are hidden.
-    if (!isSubscription && !isStatus) {
+    if (!isSubscription && !isStatus && !isBase64) {
       return new Response("not found", { status: 404 });
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
@@ -29,14 +30,17 @@ export default {
       });
     }
 
-    let object = await env.BUCKET.get("clash-home.yaml");
+    // /<密钥>/base64 serves a base64 URI subscription (Shadowrocket, v2rayN...).
+    const homeKey = isBase64 ? "sub-home.txt" : "clash-home.yaml";
+    const fallbackKey = isBase64 ? "sub.txt" : "clash.yaml";
+    let object = await env.BUCKET.get(homeKey);
     if (!object || Date.now() - new Date(object.uploaded).getTime() > 3 * 3600 * 1000) {
-      object = await env.BUCKET.get("clash.yaml");
+      object = await env.BUCKET.get(fallbackKey);
     }
     if (!object) return new Response("subscription not ready yet", { status: 503 });
     return new Response(object.body, {
       headers: {
-        "content-type": "text/yaml; charset=utf-8",
+        "content-type": isBase64 ? "text/plain; charset=utf-8" : "text/yaml; charset=utf-8",
         "cache-control": "no-store",
         "profile-update-interval": "1",
         "content-disposition": "attachment; filename=proxy-nodes.yaml",
