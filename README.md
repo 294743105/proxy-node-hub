@@ -187,3 +187,36 @@ mihomo 下载或启动失败，本轮按 TCP 耗时排序降级。看 `degraded_
 ## License
 
 MIT
+
+## 用 AI 智能体部署
+
+现在很多人把部署交给 AI 智能体（Muse、Codex、Cursor 等）。把下面这段话连同仓库链接发给你的智能体，它就能照着做；每一步的验收标准也写好了，做完让它逐项汇报，不要只听它说"成功"。
+
+```text
+帮我部署这个项目：<仓库链接>
+要求：
+1. 先读 README，按"家里机器"方式部署（我在国内，GitHub Actions 测速没用），
+   除非我没有常开设备，才用 GitHub Actions 方式。
+2. Cloudflare 部分：建 R2 桶 proxy-nodes（私有）、建只写 R2 的 API Token、
+   部署 worker.js（binding 名 BUCKET、secret 名 SUB_TOKEN 用随机长字符串）。
+   Token 和订阅密钥不要写进任何仓库文件，不要发到公开渠道。
+3. 家里机器部分：装 python3 + PyYAML，把 filter_nodes.py 和 run-home.sh
+   放到 ~/proxy-home，令牌写 ~/.proxy-home-token 并 chmod 600，
+   run-home.sh 里的账号 ID 换成我的。
+4. 先手动跑一轮 MAX_DELAY_MS=2000 python3 filter_nodes.py，
+   把 stats.json 的 tcp_alive / precision_passed / degraded 发我看；
+   degraded 必须是 false 才算精测成功，是 true 就按 degraded_reason 修，
+   不要拿降级结果糊弄我。
+5. 设每小时定时（systemd user timer 或 crontab），确认下一次触发时间。
+6. 最后把订阅链接发我，并验证：根路径 404、密钥路径 200 且是 Clash YAML、
+   /status 能返回统计。验证要用真实请求，不要只看配置。
+7. 涉及花钱、绑卡、删东西、改我现有服务的操作，先停下来问我。
+```
+
+智能体部署的常见坑（提前告诉它能少走弯路）：
+
+- mihomo 下载要按机器架构选 `.gz` 包（amd64/arm64），选到 `.deb`/`.rpm` 会报 `Exec format error`。
+- vmess 节点缺 `cipher` 字段会拖崩 mihomo 配置解析，脚本已自动补 `auto`，别删这段逻辑。
+- 国内拉 `raw.githubusercontent.com` 经常失败，脚本已带镜像兜底；智能体自己下东西也要注意。
+- 延迟上限家里版用 2000ms，不要用默认 1000ms。
+- 验收看真实数字：`precision_passed` 是几就是几，十来个是正常水平，不要为了凑数放宽到把测不通的也放进来。
