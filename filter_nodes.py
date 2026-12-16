@@ -480,6 +480,48 @@ def unique_names(nodes: list[dict[str, Any]]) -> None:
         used.add(name)
 
 
+ASIA = {"HK", "TW", "JP", "KR", "SG", "MY", "TH", "VN", "PH", "ID", "IN", "MO"}
+
+
+def geo_countries(servers: list[str]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    unique = list(dict.fromkeys(servers))
+    for start in range(0, len(unique), 100):
+        chunk = unique[start:start + 100]
+        try:
+            req = urllib.request.Request(
+                "http://ip-api.com/batch?fields=status,countryCode,query",
+                data=json.dumps(chunk).encode(),
+                headers={"Content-Type": "application/json", "User-Agent": UA},
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                for item in json.loads(resp.read().decode()):
+                    if item.get("status") == "success":
+                        result[item["query"]] = item.get("countryCode", "")
+        except Exception:
+            pass
+    return result
+
+
+def select_nodes(pool: list[tuple[dict[str, Any], int]]) -> list[tuple[dict[str, Any], int]]:
+    """Asia nodes first (reachable from CN), cap plain ss, then latency."""
+    countries = geo_countries([str(node.get("server", "")) for node, _ in pool])
+    for node, _delay in pool:
+        node["_country"] = countries.get(str(node.get("server", "")), "")
+    ranked = sorted(pool, key=lambda item: (0 if item[0].get("_country") in ASIA else 1, item[1]))
+    selected: list[tuple[dict[str, Any], int]] = []
+    ss_count = 0
+    for node, delay in ranked:
+        if str(node.get("type", "")).lower() == "ss":
+            if ss_count >= 25:
+                continue
+            ss_count += 1
+        selected.append((node, delay))
+        if len(selected) >= 100:
+            break
+    return selected
+
+
 def main() -> int:
     source_stats: dict[str, Any] = {}
     all_nodes: list[dict[str, Any]] = []
@@ -495,7 +537,7 @@ def main() -> int:
     unique = [node for node in dedupe(all_nodes) if valid_node(node)]
     unique_names(unique)
     tcp_alive = asyncio.run(tcp_probe(unique)) if unique else []
-    tcp_results = tcp_alive[:600]
+    tcp_results = sorted(tcp_alive, key=lambda item: item[1])[:600]
     tcp_nodes = [node for node, _elapsed in tcp_results]
     degraded = False
     degraded_reason = None
@@ -510,15 +552,16 @@ def main() -> int:
             degraded_reason = str(exc)[:300]
 
     if degraded:
-        selected = sorted(((node, max(1, round(elapsed))) for node, elapsed in tcp_results), key=lambda item: item[1])[:100]
+        pool = [(node, max(1, round(elapsed))) for node, elapsed in tcp_results]
     else:
-        selected = sorted(precise_results, key=lambda item: item[1])[:100]
+        pool = list(precise_results)
+    selected = select_nodes(pool)
 
     final_nodes: list[dict[str, Any]] = []
     delays: list[int] = []
     for index, (node, delay) in enumerate(selected, 1):
         final = dict(node)
-        final["name"] = f"{index:03d}-{delay}ms-{safe_name(node.get('_original_name') or node.get('name'), 'node')}"
+        final["name"] = f"{index:03d}-{node.get('_country') or '??'}-{delay}ms-{safe_name(node.get('_original_name') or node.get('name'), 'node')}"
         # Ensure the final name remains unique after truncation.
         if any(existing["name"] == final["name"] for existing in final_nodes):
             final["name"] += f"-{index}"
