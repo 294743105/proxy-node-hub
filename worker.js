@@ -20,7 +20,7 @@ export default {
 
     // /<密钥>/status returns the latest run statistics as JSON.
     if (isStatus) {
-      const stats = await env.BUCKET.get("stats.json");
+      const stats = (await env.BUCKET.get("stats-home.json")) || (await env.BUCKET.get("stats.json"));
       if (!stats) return new Response("stats not ready yet", { status: 503 });
       return new Response(stats.body, {
         headers: {
@@ -35,7 +35,7 @@ export default {
     const fallbackKey = isBase64 ? "sub.txt" : "clash.yaml";
     let object = await env.BUCKET.get(homeKey);
     if (!object || Date.now() - new Date(object.uploaded).getTime() > 3 * 3600 * 1000) {
-      object = await env.BUCKET.get(fallbackKey);
+      object = (await env.BUCKET.get(fallbackKey)) || object;
     }
     if (!object) return new Response("subscription not ready yet", { status: 503 });
     return new Response(object.body, {

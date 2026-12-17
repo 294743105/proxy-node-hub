@@ -75,7 +75,7 @@ Cloudflare R2 开通需要绑支付卡，很多人没有。**推荐用 Workers K
 | 绑卡 | 不用 | 要 |
 | Worker 文件 | `worker-kv.js`，binding 名 `SUB_KV` | `worker.js`，binding 名 `BUCKET` |
 | 上传方式 | `STORAGE=kv KV_NAMESPACE_ID=xxx ./run-home.sh` | 默认 `./run-home.sh` |
-| GitHub Actions | Secrets 另加 `KV_NAMESPACE_ID`，工作流里设 `STORAGE=kv` | 默认 |
+| GitHub Actions | Secrets 另加 `KV_NAMESPACE_ID`，仓库 Variables 设 `STORAGE=kv` | 默认 |
 
 KV 部署步骤：
 

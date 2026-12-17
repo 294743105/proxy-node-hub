@@ -17,7 +17,7 @@ export default {
       return new Response("method not allowed", { status: 405 });
     }
     if (isStatus) {
-      const stats = await env.SUB_KV.get("stats.json");
+      const stats = (await env.SUB_KV.get("stats-home.json")) || (await env.SUB_KV.get("stats.json"));
       if (!stats) return new Response("stats not ready yet", { status: 503 });
       return new Response(stats, {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
@@ -28,7 +28,9 @@ export default {
     let body = await env.SUB_KV.get(homeKey);
     const ts = Number((await env.SUB_KV.get(`${homeKey}-ts`)) || 0);
     if (!body || Date.now() - ts > 3 * 3600 * 1000) {
-      body = await env.SUB_KV.get(fallbackKey);
+      // Prefer a fresh fallback, but never drop a stale home subscription
+      // when there is no fallback (home-only deployment).
+      body = (await env.SUB_KV.get(fallbackKey)) || body;
     }
     if (!body) return new Response("subscription not ready yet", { status: 503 });
     return new Response(body, {
