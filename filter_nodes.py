@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import platform
+import socket
 import re
 import shutil
 import stat
@@ -499,7 +500,15 @@ ASIA = {"HK", "TW", "JP", "KR", "SG", "MY", "TH", "VN", "PH", "ID", "IN", "MO"}
 
 def geo_countries(servers: list[str]) -> dict[str, str]:
     result: dict[str, str] = {}
-    unique = list(dict.fromkeys(servers))
+    # Resolve hostnames first: ip-api cannot geolocate domains, and CN nodes
+    # hiding behind .cn domains would slip past the CN exclusion.
+    resolved: dict[str, str] = {}
+    for server in dict.fromkeys(servers):
+        try:
+            resolved[server] = socket.gethostbyname(server)
+        except Exception:
+            resolved[server] = server
+    unique = list(dict.fromkeys(resolved.values()))
     for start in range(0, len(unique), 100):
         chunk = unique[start:start + 100]
         try:
@@ -511,7 +520,9 @@ def geo_countries(servers: list[str]) -> dict[str, str]:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 for item in json.loads(resp.read().decode()):
                     if item.get("status") == "success":
-                        result[item["query"]] = item.get("countryCode", "")
+                        for server, ip in resolved.items():
+                            if ip == item["query"]:
+                                result[server] = item.get("countryCode", "")
         except Exception:
             pass
     return result
@@ -526,7 +537,7 @@ def select_nodes(pool: list[tuple[dict[str, Any], int]]) -> list[tuple[dict[str,
     selected: list[tuple[dict[str, Any], int]] = []
     ss_count = 0
     for node, delay in ranked:
-        if node.get("_country") == "CN":
+        if node.get("_country") == "CN" or str(node.get("server", "")).endswith(".cn"):
             continue
         if str(node.get("type", "")).lower() == "ss":
             if ss_count >= 25:
