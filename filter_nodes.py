@@ -393,7 +393,7 @@ def build_config(nodes: list[dict[str, Any]]) -> dict[str, Any]:
         "log-level": "info",
         "proxies": [clean_for_yaml(node) for node in nodes],
         "proxy-groups": [
-            {"name": "PROXY", "type": "select", "proxies": names + ["DIRECT"]},
+            {"name": "PROXY", "type": "select", "proxies": ["AUTO"] + names + ["DIRECT"]},
             {"name": "AUTO", "type": "url-test", "proxies": names, "url": "https://www.gstatic.com/generate_204", "interval": 300, "tolerance": 50},
         ],
         "rules": ["MATCH,PROXY"],
