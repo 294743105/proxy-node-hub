@@ -27,16 +27,27 @@ jobs:
         run: python filter_nodes.py
       - name: Show stats
         run: cat stats.json
-      - name: Upload subscription to Cloudflare R2 (private)
+      - name: Upload subscription to Cloudflare (KV or R2, private)
         env:
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          KV_NAMESPACE_ID: ${{ secrets.KV_NAMESPACE_ID }}
+          STORAGE: ${{ vars.STORAGE }}
         run: |
-          for f in clash.yaml stats.json; do
-            curl -sf -X PUT \
-              "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/r2/buckets/proxy-nodes/objects/${f}" \
-              -H "Authorization: Bearer ${CF_API_TOKEN}" \
-              -H "Content-Type: application/octet-stream" \
-              --data-binary "@${f}" > /dev/null
+          set -eu
+          for f in clash.yaml stats.json sub.txt; do
+            if [ "${STORAGE:-r2}" = "kv" ]; then
+              test -n "${KV_NAMESPACE_ID}" || { echo "KV_NAMESPACE_ID secret is required for STORAGE=kv"; exit 1; }
+              curl -sf -X PUT \
+                "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/storage/kv/namespaces/${KV_NAMESPACE_ID}/values/${f}" \
+                -H "Authorization: Bearer ${CF_API_TOKEN}" \
+                --data-binary "@${f}" > /dev/null
+            else
+              curl -sf -X PUT \
+                "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/r2/buckets/proxy-nodes/objects/${f}" \
+                -H "Authorization: Bearer ${CF_API_TOKEN}" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary "@${f}" > /dev/null
+            fi
             echo "uploaded ${f}"
           done
