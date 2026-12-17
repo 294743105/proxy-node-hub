@@ -32,7 +32,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent
 UA = "proxy-node-hub/1.0 (+https://github.com/) Mozilla/5.0"
-FETCH_TIMEOUT = 25
+FETCH_TIMEOUT = 12
 SOURCES = [
     ("danhiil-clash", "https://raw.githubusercontent.com/thejohnbernard/danhiil/main/output/danhiil-clash.yaml", "clash"),
     ("au1rxx-v2ray-base64", "https://raw.githubusercontent.com/Au1rxx/free-vpn-subscriptions/main/output/v2ray-base64.txt", "base64"),
@@ -594,9 +594,19 @@ def node_uri(node: dict[str, Any]) -> str | None:
 def main() -> int:
     source_stats: dict[str, Any] = {}
     all_nodes: list[dict[str, Any]] = []
-    for name, url, kind in SOURCES:
+    from concurrent.futures import ThreadPoolExecutor
+    def _fetch(item):
+        name, url, kind = item
         try:
-            content = http_get(url)
+            return name, url, kind, http_get(url), None
+        except Exception as exc:
+            return name, url, kind, None, exc
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        fetched = list(pool.map(_fetch, SOURCES))
+    for name, url, kind, content, fetch_error in fetched:
+        try:
+            if fetch_error is not None:
+                raise fetch_error
             parsed = parse_source(content, kind)
             source_stats[name] = {"url": url, "fetched": len(content), "parsed": len(parsed), "error": None}
             all_nodes.extend(parsed)
